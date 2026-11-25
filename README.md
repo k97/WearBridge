@@ -109,6 +109,15 @@ Open `ios-app/AncsBridge.xcodeproj` in Xcode and build. The companion app provid
 4. Accept the Bluetooth pairing dialog on the iPhone
 5. Notifications will start mirroring automatically
 
+### Pairing without the companion app
+
+On the watch's **Pair New Device** screen, tap **Pair Without App**. For 2 minutes the watch advertises as an ANCS accessory:
+
+1. On the iPhone, open **Settings → Bluetooth** and tap the watch's Bluetooth name
+2. Accept the pairing request, and allow notifications if asked (**ⓘ → Share System Notifications** must be on)
+
+A watch paired this way doesn't reconnect with `autoConnect`, which some iPhones never accept. Instead it advertises while disconnected, and the iPhone reconnects to it by itself. Pairing through the companion app again switches back to `autoConnect`. Tested on a OnePlus Watch 2 (Wear OS 5).
+
 ## Supported Apps
 
 75+ iOS apps are mapped with custom icons, including:

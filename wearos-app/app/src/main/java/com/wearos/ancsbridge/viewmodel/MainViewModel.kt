@@ -11,20 +11,31 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wearos.ancsbridge.ancs.AncsService
+import com.wearos.ancsbridge.ble.AncsAdvertiser
 import com.wearos.ancsbridge.ble.BleConnectionManager
 import com.wearos.ancsbridge.ble.BleScanner
+import com.wearos.ancsbridge.ble.ReconnectMode
 import com.wearos.ancsbridge.model.ConnectionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @SuppressLint("MissingPermission")
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    private companion object {
+        // Long enough to walk through iPhone Settings -> Bluetooth
+        const val PAIRING_WINDOW_MS = 120_000L
+    }
+
     private val scanner = BleScanner(application)
+    private val advertiser = AncsAdvertiser(application)
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
@@ -69,11 +80,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     Log.i("MainViewModel", "Found companion: $name rssi=${result.rssi}")
                     _scanStatus.value = "Found iPhone! Connecting..."
                     stopScan()
+                    ReconnectMode.set(getApplication(), ReconnectMode.AUTO_CONNECT)
                     connectToDevice(result.device.address)
                     return@collect
                 }
             } catch (e: Exception) {
                 _scanStatus.value = "Scan error: ${e.message}"
+                _isScanning.value = false
+            }
+        }
+    }
+
+    /**
+     * Pair with no companion app on the iPhone: the watch advertises as an ANCS accessory
+     * (service solicitation), the user taps it in iPhone Settings -> Bluetooth, and the iPhone
+     * connects to the watch. AncsService then attaches as GATT client, bonds and subscribes.
+     * From then on the iPhone does the reconnecting ([ReconnectMode.ADVERTISE]).
+     */
+    fun pairWithoutApp() {
+        if (_isScanning.value) return
+        _isScanning.value = true
+        _scanStatus.value = "On iPhone: Settings →\nBluetooth → tap\n\"${advertiser.advertisedName}\""
+
+        scanJob = viewModelScope.launch {
+            try {
+                val device = withTimeoutOrNull(PAIRING_WINDOW_MS) { advertiser.advertise().first() }
+                if (device == null) {
+                    stopScan()
+                    _scanStatus.value = "iPhone didn't connect.\nTap Pair Without App\nto try again."
+                    return@launch
+                }
+                Log.i("MainViewModel", "iPhone linked in: ${device.address}")
+                _scanStatus.value = "iPhone connected!\nAccept the pairing\nrequest on it."
+                ReconnectMode.set(getApplication(), ReconnectMode.ADVERTISE)
+                connectToDevice(device.address)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _scanStatus.value = "Advertising error: ${e.message}"
                 _isScanning.value = false
             }
         }
@@ -188,5 +232,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         stopScan()
+        // The GATT server holds the iPhone's incoming link until AncsService attaches
+        advertiser.close()
     }
 }

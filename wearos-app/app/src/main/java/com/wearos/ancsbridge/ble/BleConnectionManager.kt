@@ -76,6 +76,12 @@ class BleConnectionManager(private val context: Context) {
     private var autoReconnect = true
     /** The user chose Disconnect: Bluetooth coming back on must not reconnect. */
     private var userDisconnected = false
+    val isUserDisconnected: Boolean get() = userDisconnected
+
+    /** Reconnect was asked for again (app opened, Reconnect tapped) without a connect() call. */
+    fun allowReconnect() {
+        userDisconnected = false
+    }
 
     // CCCD write queue — must serialize descriptor writes
     private val descriptorWriteQueue = LinkedList<Pair<BluetoothGattCharacteristic, BluetoothGattDescriptor>>()
@@ -343,7 +349,7 @@ class BleConnectionManager(private val context: Context) {
      * Bluetooth off sees no bonded devices, so it never set one.
      */
     fun onBluetoothOn() {
-        if (userDisconnected) return
+        if (userDisconnected || reconnectsByAdvertising) return
         val device = targetDevice ?: getBondedIPhone() ?: return
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS
         reconnect(device)
@@ -559,7 +565,12 @@ class BleConnectionManager(private val context: Context) {
         gatt?.writeDescriptor(descriptor)
     }
 
+    /** In [ReconnectMode.ADVERTISE] the iPhone reconnects to us; AncsService advertises for it. */
+    private val reconnectsByAdvertising: Boolean
+        get() = ReconnectMode.get(context) == ReconnectMode.ADVERTISE
+
     private fun scheduleReconnect() {
+        if (reconnectsByAdvertising) return
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             Log.i(TAG, "Scheduling reconnect in ${reconnectDelay}ms")
