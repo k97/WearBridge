@@ -113,8 +113,10 @@ Open `ios-app/AncsBridge.xcodeproj` in Xcode and build. The companion app provid
 
 On the watch's **Pair New Device** screen, tap **Pair Without App**. For 2 minutes the watch advertises as an ANCS accessory:
 
-1. On the iPhone, open **Settings → Bluetooth** and tap the watch's Bluetooth name
+1. On the iPhone, open **Settings → Bluetooth** and tap the watch's Bluetooth name. **On iOS 26 the watch isn't listed there**: instead, open any BLE app on the iPhone (for example nRF Connect), find the watch in its scan (it solicits Apple Notification Center Service) and tap **Connect**. You only need the app this once.
 2. Accept the pairing request, and allow notifications if asked (**ⓘ → Share System Notifications** must be on)
+
+If the watch is already paired with the iPhone as a regular Bluetooth device (listed under its full watch name), forget it on the iPhone first: while that link is up, the iPhone hides the watch's advertisement.
 
 A watch paired this way doesn't reconnect with `autoConnect`, which some iPhones never accept. Instead it advertises while disconnected, and the iPhone reconnects to it by itself. Pairing through the companion app again switches back to `autoConnect`. Tested on a OnePlus Watch 2 (Wear OS 5).
 

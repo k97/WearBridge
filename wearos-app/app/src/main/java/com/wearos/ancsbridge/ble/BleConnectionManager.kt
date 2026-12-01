@@ -98,6 +98,16 @@ class BleConnectionManager(private val context: Context) {
     val bondStateReceiver = BondStateReceiver(
         onBonded = { device ->
             if (!isTarget(device)) return@BondStateReceiver
+            // When the iPhone starts the pairing (no-app pairing), ANCS is visible and gets
+            // subscribed before the bond completes, and iOS drops those subscriptions: no
+            // notifications arrive until the next connection. Forget them so the rediscovery
+            // below subscribes again on the bonded link.
+            if (notificationSourceChar != null || dataSourceChar != null) {
+                Log.i(TAG, "ANCS was subscribed before the bond completed: subscribing again")
+                notificationSourceChar = null
+                controlPointChar = null
+                dataSourceChar = null
+            }
             Log.i(TAG, "Bond completed, re-discovering services")
             // Small delay after bonding before service discovery
             scope.launch {
