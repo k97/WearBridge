@@ -85,6 +85,14 @@ class AncsApplication : Application() {
             },
 
             NotificationChannel(
+                CHANNEL_MEDIA,
+                "Now Playing",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Music playing on iPhone"
+            },
+
+            NotificationChannel(
                 CHANNEL_OTHER,
                 "Other",
                 NotificationManager.IMPORTANCE_HIGH
@@ -107,6 +115,7 @@ class AncsApplication : Application() {
         const val CHANNEL_SOCIAL = "ancs_social_$CHANNEL_VERSION"
         const val CHANNEL_SCHEDULE = "ancs_schedule_$CHANNEL_VERSION"
         const val CHANNEL_OTHER = "ancs_other_$CHANNEL_VERSION"
+        const val CHANNEL_MEDIA = "ancs_media_$CHANNEL_VERSION"
 
         fun channelForCategory(categoryId: Int): String = when (categoryId) {
             AncsConstants.CATEGORY_INCOMING_CALL -> CHANNEL_INCOMING_CALL
