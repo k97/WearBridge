@@ -11,6 +11,12 @@ import androidx.core.content.ContextCompat
 import com.wearos.ancsbridge.ui.theme.AncsBridgeTheme
 import com.wearos.ancsbridge.viewmodel.MainViewModel
 
+internal val STARTUP_REQUIRED_PERMISSIONS = listOf(
+    Manifest.permission.BLUETOOTH_CONNECT,
+    Manifest.permission.BLUETOOTH_SCAN,
+    Manifest.permission.POST_NOTIFICATIONS,
+)
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
@@ -23,6 +29,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val advertisePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.pairWithoutApp()
+        else viewModel.showPairWithoutAppPermissionDenied()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -30,19 +43,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             AncsBridgeTheme {
-                MainScreen(viewModel = viewModel)
+                MainScreen(
+                    viewModel = viewModel,
+                    onPairWithoutApp = ::requestAdvertisePermissionAndPair
+                )
             }
         }
     }
 
     private fun requestPermissionsIfNeeded() {
-        val permissions = arrayOf(
-            Manifest.permission.BLUETOOTH_CONNECT,
-            Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.POST_NOTIFICATIONS,
-        )
-
-        val needed = permissions.filter {
+        val needed = STARTUP_REQUIRED_PERMISSIONS.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
 
@@ -50,6 +60,18 @@ class MainActivity : ComponentActivity() {
             viewModel.startService()
         } else {
             permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun requestAdvertisePermissionAndPair() {
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_ADVERTISE
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            viewModel.pairWithoutApp()
+        } else {
+            advertisePermissionLauncher.launch(Manifest.permission.BLUETOOTH_ADVERTISE)
         }
     }
 }
