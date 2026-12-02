@@ -61,7 +61,7 @@
 
 - [ ] **Step 1: Inventory every `uses:` reference** and verify each action repository and release against its official source.
 - [ ] **Step 2: Pin each action to its verified full commit SHA**, retaining a human-readable version tag in a trailing comment.
-- [ ] **Step 3: Add an action allowlist** containing only the actions used by CI: `actions/checkout`, `actions/setup-java`, `actions/upload-artifact`, and `gradle/actions`.
+- [ ] **Step 3: Record the repository action allowlist** for Task 3: `actions/checkout`, `actions/setup-java`, `actions/upload-artifact`, and `gradle/actions`. Enforce it only in the GitHub repository settings after the owner approves the Plannotator decision.
 - [ ] **Step 4: Keep `contents: read` as the workflow's permission ceiling** and keep fork tests on `pull_request`. Do not add secrets or `pull_request_target`.
 - [ ] **Step 5: Add weekly Dependabot updates** for the `github-actions` ecosystem and Gradle dependencies under `/wearos-app`. Keep unrelated AndroidX/library updates reviewable and do not auto-merge dependency PRs.
 - [ ] **Step 6: Validate the workflow and Dependabot YAML**, then run both CI jobs on a PR before changing repository settings.
