@@ -43,13 +43,14 @@ import com.wearos.ancsbridge.viewmodel.MainViewModel
 
 @SuppressLint("MissingPermission")
 @Composable
-fun MainScreen(viewModel: MainViewModel) {
+fun MainScreen(viewModel: MainViewModel, onPairWithoutApp: () -> Unit) {
     var showPairScreen by remember { mutableStateOf(false) }
 
     if (showPairScreen) {
         PairNewDeviceScreen(
             viewModel = viewModel,
-            onDismiss = { showPairScreen = false }
+            onDismiss = { showPairScreen = false },
+            onPairWithoutApp = onPairWithoutApp
         )
     } else {
         HomeScreen(
@@ -276,7 +277,11 @@ fun HomeScreen(viewModel: MainViewModel, onPairNewDevice: () -> Unit) {
 
 @SuppressLint("MissingPermission")
 @Composable
-fun PairNewDeviceScreen(viewModel: MainViewModel, onDismiss: () -> Unit) {
+fun PairNewDeviceScreen(
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit,
+    onPairWithoutApp: () -> Unit
+) {
     val connectionState by viewModel.connectionState.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
     val scanStatus by viewModel.scanStatus.collectAsState()
@@ -369,7 +374,7 @@ fun PairNewDeviceScreen(viewModel: MainViewModel, onDismiss: () -> Unit) {
                 if (!isScanning) {
                     item {
                         Button(
-                            onClick = { viewModel.pairWithoutApp() },
+                            onClick = onPairWithoutApp,
                             modifier = Modifier.fillMaxWidth(0.9f),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF374151)

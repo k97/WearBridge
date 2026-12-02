@@ -123,6 +123,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun showPairWithoutAppPermissionDenied() {
+        _scanStatus.value = "Nearby devices permission is needed\nfor pairing without the app."
+    }
+
     private fun connectToBestDevice() {
         if (discoveredAppleDevices.isEmpty()) {
             _scanStatus.value = "No Apple devices found"
