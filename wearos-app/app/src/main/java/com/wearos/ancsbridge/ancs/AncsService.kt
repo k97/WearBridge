@@ -626,6 +626,8 @@ class AncsService : Service() {
                 .build()
             builder.setStyle(
                 NotificationCompat.MessagingStyle(person)
+                    // Without a conversation title, OnePlus's watch UI prints "null" in the header
+                    .setConversationTitle(appName ?: notification.appIdentifier)
                     .addMessage(messagePreview, notifTime, person)
             )
         } else if (notification.message.isNotEmpty()) {
