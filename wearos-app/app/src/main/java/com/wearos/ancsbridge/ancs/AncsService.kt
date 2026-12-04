@@ -64,6 +64,8 @@ class AncsService : Service() {
         const val EXTRA_ACTION_ID = "action_id"
         const val EXTRA_QUICK_REPLY_TEXT = "quick_reply_text"
         const val NOTIFICATION_ID_CALL = 999
+        private const val CONTROL_POINT_WRITE_ATTEMPTS = 5
+        private const val CONTROL_POINT_RETRY_DELAY_MS = 200L
         private const val MAX_ACTIVE_NOTIFICATIONS = 20 // Android limit is 25; keep headroom
 
         /** Shared connection state observable by the ViewModel */
@@ -450,7 +452,7 @@ class AncsService : Service() {
             hasNegativeAction = event.hasNegativeAction
         )
 
-        val success = connectionManager.writeControlPoint(cpData)
+        val success = writeControlPointWithRetry(cpData)
         if (!success) {
             Log.e(TAG, "Failed to write Control Point for uid=${event.notificationUid}")
             dataSourceAssembler.reset()
@@ -701,9 +703,29 @@ class AncsService : Service() {
     }
 
 
+    /**
+     * Control Point writes are not queued, and only one GATT operation may be outstanding:
+     * a write issued while another is in flight is rejected on the spot. Without a retry
+     * the request is lost — e.g. the attributes of the notification that arrives right
+     * after a call is answered from the watch, whose action write is still in flight.
+     */
+    private suspend fun writeControlPointWithRetry(data: ByteArray): Boolean {
+        repeat(CONTROL_POINT_WRITE_ATTEMPTS) { attempt ->
+            if (connectionManager.writeControlPoint(data)) return true
+            if (attempt < CONTROL_POINT_WRITE_ATTEMPTS - 1) {
+                kotlinx.coroutines.delay(CONTROL_POINT_RETRY_DELAY_MS)
+            }
+        }
+        return false
+    }
+
     private fun performNotificationAction(uid: Long, actionId: Int) {
         val data = ControlPointWriter.buildPerformNotificationAction(uid, actionId)
-        connectionManager.writeControlPoint(data)
+        scope.launch {
+            if (!writeControlPointWithRetry(data)) {
+                Log.e(TAG, "Failed to send action $actionId for uid=$uid")
+            }
+        }
         // Cancel vibration (in case this is a call answer/decline)
         vibrator.cancel()
         // Cancel the Android notification and remove from tracking
