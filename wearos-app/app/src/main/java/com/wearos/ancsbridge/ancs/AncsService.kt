@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.Vibrator
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.wearos.ancsbridge.ams.AmsMediaSession
 import com.wearos.ancsbridge.AncsApplication
 import com.wearos.ancsbridge.R
 import com.wearos.ancsbridge.ble.AncsConstants
@@ -76,6 +77,7 @@ class AncsService : Service() {
     private lateinit var scanner: BleScanner
     private lateinit var notificationManager: NotificationManager
     private lateinit var vibrator: Vibrator
+    private lateinit var amsMediaSession: AmsMediaSession
 
     private val dataSourceAssembler = DataSourceAssembler()
     private val appNameCache = mutableMapOf<String, String>()
@@ -168,6 +170,12 @@ class AncsService : Service() {
             }
         }
 
+        // Mirror the iPhone's playback (AMS) as a local media session
+        amsMediaSession = AmsMediaSession(this) { command -> connectionManager.ams.sendCommand(command) }
+        scope.launch {
+            connectionManager.ams.state.collect { state -> amsMediaSession.update(state) }
+        }
+
         // Start the attribute request processor
         startRequestProcessor()
     }
@@ -235,6 +243,7 @@ class AncsService : Service() {
         try {
             unregisterReceiver(bluetoothStateReceiver)
         } catch (_: IllegalArgumentException) { }
+        amsMediaSession.release()
         connectionManager.destroy()
         attributeRequestQueue.close()
         scope.cancel()
