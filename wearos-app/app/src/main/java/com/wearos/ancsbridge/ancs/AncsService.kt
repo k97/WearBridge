@@ -570,10 +570,7 @@ class AncsService : Service() {
         if (notification.positiveActionLabel != null) {
             val positiveIntent = PendingIntent.getBroadcast(
                 this, notifId,
-                Intent(NotificationActionReceiver.ACTION_POSITIVE).apply {
-                    setPackage(packageName)
-                    putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_UID, notification.uid)
-                },
+                NotificationActionReceiver.intent(this, NotificationActionReceiver.ACTION_POSITIVE, notification.uid),
                 PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(R.drawable.ic_check, notification.positiveActionLabel, positiveIntent)
@@ -582,10 +579,7 @@ class AncsService : Service() {
         if (notification.negativeActionLabel != null) {
             val negativeIntent = PendingIntent.getBroadcast(
                 this, notifId + 500_000,
-                Intent(NotificationActionReceiver.ACTION_NEGATIVE).apply {
-                    setPackage(packageName)
-                    putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_UID, notification.uid)
-                },
+                NotificationActionReceiver.intent(this, NotificationActionReceiver.ACTION_NEGATIVE, notification.uid),
                 PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(R.drawable.ic_close, notification.negativeActionLabel, negativeIntent)
@@ -672,10 +666,7 @@ class AncsService : Service() {
         )
         val declinePendingIntent = PendingIntent.getBroadcast(
             this, 2,
-            Intent(NotificationActionReceiver.ACTION_NEGATIVE).apply {
-                setPackage(packageName)
-                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_UID, notification.uid)
-            },
+            NotificationActionReceiver.intent(this, NotificationActionReceiver.ACTION_NEGATIVE, notification.uid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val caller = androidx.core.app.Person.Builder()
