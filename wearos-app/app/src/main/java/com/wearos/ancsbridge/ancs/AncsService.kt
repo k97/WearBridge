@@ -79,6 +79,7 @@ class AncsService : Service() {
 
     private val dataSourceAssembler = DataSourceAssembler()
     private val appNameCache = mutableMapOf<String, String>()
+    private val redeliveryFilter = RedeliveryFilter()
 
     // Track active notification IDs in posting order (oldest first) for auto-cleanup
     private val activeNotificationIds = ArrayDeque<Int>()
@@ -497,6 +498,13 @@ class AncsService : Service() {
         // Skip pre-existing notifications — they're already on the phone.
         if (isPreExisting) {
             Log.d(TAG, "Skipping pre-existing notification uid=${notification.uid}")
+            return
+        }
+
+        // iOS re-adds some notifications under a new uid without the PreExisting flag
+        // (the Phone app's missed call, after every call). Announce each one once.
+        if (redeliveryFilter.isRedelivery(notification)) {
+            Log.d(TAG, "Skipping redelivered notification uid=${notification.uid}")
             return
         }
 
