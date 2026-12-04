@@ -312,6 +312,9 @@ class AncsService : Service() {
                     vibrator.cancel()
                     // Cancel the CallStyle notification — no longer ringing
                     notificationManager.cancel(NOTIFICATION_ID_CALL)
+                    // Stop ringing in Telecom too: while its call rings it holds a
+                    // FULL_WAKE_LOCK, keeping the screen on for the whole call
+                    AncsConnectionService.endActiveCall()
                     // Tell the activity to transition to "active call" UI
                     sendBroadcast(Intent(IncomingCallActivity.ACTION_CALL_ANSWERED).apply {
                         setPackage(packageName)
@@ -393,6 +396,7 @@ class AncsService : Service() {
                     Log.i(TAG, "Companion: call answered on iPhone, transitioning overlay")
                     vibrator.cancel()
                     notificationManager.cancel(NOTIFICATION_ID_CALL)
+                    AncsConnectionService.endActiveCall()
                     sendBroadcast(Intent(IncomingCallActivity.ACTION_CALL_ANSWERED).apply {
                         setPackage(packageName)
                     })
