@@ -16,6 +16,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_POSITIVE = "com.wearos.ancsbridge.ACTION_POSITIVE"
         const val ACTION_NEGATIVE = "com.wearos.ancsbridge.ACTION_NEGATIVE"
         const val EXTRA_NOTIFICATION_UID = "notification_uid"
+
+        /**
+         * Intent for a notification action button. It names this receiver explicitly:
+         * the receiver is declared without an intent filter, so an implicit intent
+         * (action + package only) matches nothing and the button silently does nothing.
+         */
+        fun intent(context: Context, action: String, notificationUid: Long): Intent =
+            Intent(context, NotificationActionReceiver::class.java)
+                .setAction(action)
+                .putExtra(EXTRA_NOTIFICATION_UID, notificationUid)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
