@@ -35,6 +35,9 @@ class AncsConnectionService : ConnectionService() {
         var activeConnection: AncsCallConnection? = null
             private set
 
+        // Calls reported to Telecom whose Connection has not been created yet
+        private val pendingCalls = PendingIncomingCalls()
+
         fun getPhoneAccountHandle(context: Context): PhoneAccountHandle {
             return PhoneAccountHandle(
                 ComponentName(context, AncsConnectionService::class.java),
@@ -89,9 +92,11 @@ class AncsConnectionService : ConnectionService() {
 
             val telecomManager = context.getSystemService(TelecomManager::class.java)
             try {
+                pendingCalls.onReported(notificationUid)
                 telecomManager.addNewIncomingCall(handle, extras)
                 Log.i(TAG, "Reported incoming call to Telecom: '$callerName' uid=$notificationUid")
             } catch (e: Exception) {
+                pendingCalls.onReportFailed()
                 Log.e(TAG, "Failed to report incoming call to Telecom: ${e.message}")
             }
         }
@@ -102,6 +107,9 @@ class AncsConnectionService : ConnectionService() {
         fun endActiveCall() {
             activeConnection?.endCall()
             activeConnection = null
+            pendingCalls.onCallEnded()?.let { uid ->
+                Log.i(TAG, "Call uid=$uid ended before Telecom created its connection")
+            }
         }
     }
 
@@ -115,6 +123,11 @@ class AncsConnectionService : ConnectionService() {
         val appName = extras.getString(EXTRA_APP_NAME, "Phone")
 
         Log.i(TAG, "onCreateIncomingConnection: caller='$callerName' uid=$uid app='$appName'")
+
+        if (pendingCalls.shouldCancelOnCreate(uid)) {
+            Log.i(TAG, "Call uid=$uid already ended, cancelling its connection")
+            return Connection.createCanceledConnection()
+        }
 
         val connection = AncsCallConnection(
             notificationUid = uid,
@@ -155,6 +168,7 @@ class AncsConnectionService : ConnectionService() {
         connectionManagerPhoneAccount: PhoneAccountHandle?,
         request: ConnectionRequest?
     ) {
+        pendingCalls.onReportFailed()
         Log.e(TAG, "onCreateIncomingConnectionFailed — falling back to notification")
         // If Telecom rejects our call, the CallStyle notification from
         // AncsService will still be posted as a fallback.
