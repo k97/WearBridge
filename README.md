@@ -26,6 +26,7 @@ iPhone (iOS 26)                       Wear OS Watch
 - **WhatsApp/FaceTime call detection** — detects VoIP calls via message content heuristics
 - **Smart notification filtering** — skips pre-existing notifications on reconnect, 60-second grace period to avoid vibration storms
 - **Heads-up overlays** — PRIORITY_HIGH + IMPORTANCE_HIGH channels for reliable notification popups
+- **Music control** — the iPhone's playback is mirrored over Apple Media Service (AMS) as a Media3 session, so the watch's system media controls show the track and drive play/pause, next/previous and volume. No companion app needed
 - **Auto-reconnection** — exponential backoff with `autoConnect` for bonded devices
 - **Boot persistence** — service auto-starts on watch reboot
 - **Haptic feedback** — category-aware vibration patterns via direct Vibrator API (50ms for messages, double-tap for calls)

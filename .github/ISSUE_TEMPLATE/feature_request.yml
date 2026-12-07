@@ -1,0 +1,35 @@
+name: Feature request
+description: Propose a focused improvement to WearBridge.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For substantial changes, wait for maintainer alignment on this issue before starting implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or user need
+      description: What cannot users do today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest useful change.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility, privacy, and battery impact
+      description: Mention affected watches, phones, permissions, or data.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false

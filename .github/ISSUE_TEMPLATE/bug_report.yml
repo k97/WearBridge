@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a reproducible WearBridge problem or device compatibility issue.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Do not include notification contents, Bluetooth addresses, names, credentials, or other personal data in reports or logs.
+  - type: input
+    id: watch
+    attributes:
+      label: Watch and Wear OS version
+      placeholder: Pixel Watch 2, Wear OS 5
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: iPhone and iOS version
+      placeholder: iPhone 17 Pro, iOS 26
+    validations:
+      required: true
+  - type: dropdown
+    id: pairing_mode
+    attributes:
+      label: Pairing mode
+      options:
+        - Companion app
+        - Pair Without App / advertising
+        - Other or not sure
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest reliable sequence of steps.
+      placeholder: |
+        1. Open WearBridge on the watch.
+        2. Tap …
+        3. Observe …
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs or screenshots
+      description: Remove names, addresses, notification text, and secrets before sharing.
+    validations:
+      required: false

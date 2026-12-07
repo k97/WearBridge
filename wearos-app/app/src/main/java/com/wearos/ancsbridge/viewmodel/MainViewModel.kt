@@ -10,6 +10,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.wearos.ancsbridge.ams.AmsMediaSession
 import com.wearos.ancsbridge.ancs.AncsService
 import com.wearos.ancsbridge.ble.AncsAdvertiser
 import com.wearos.ancsbridge.ble.BleConnectionManager
@@ -220,9 +221,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllNotifications() {
         val context = getApplication<Application>()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        // Cancel all except the foreground service notification (ID 1)
+        // Cancel all except the foreground service (ID 1) and now-playing notifications
         nm.activeNotifications.forEach { sbn ->
-            if (sbn.id != 1) { // service notification
+            if (sbn.id != 1 && sbn.id != AmsMediaSession.NOTIFICATION_ID) {
                 nm.cancel(sbn.id)
             }
         }

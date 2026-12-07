@@ -15,6 +15,9 @@ import android.os.IBinder
 import android.os.Vibrator
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.wearos.ancsbridge.ams.AmsMediaSession
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import com.wearos.ancsbridge.AncsApplication
 import com.wearos.ancsbridge.R
 import com.wearos.ancsbridge.ble.AncsAdvertiser
@@ -26,6 +29,7 @@ import com.wearos.ancsbridge.ble.ReconnectMode
 import com.wearos.ancsbridge.model.AncsEvent
 import com.wearos.ancsbridge.model.AncsNotification
 import com.wearos.ancsbridge.model.ConnectionState
+import com.wearos.ancsbridge.ui.ActiveCallActivity
 import com.wearos.ancsbridge.ui.IncomingCallActivity
 import com.wearos.ancsbridge.ui.MainActivity
 import kotlinx.coroutines.CancellationException
@@ -70,6 +74,8 @@ class AncsService : Service() {
         const val EXTRA_ACTION_ID = "action_id"
         const val EXTRA_QUICK_REPLY_TEXT = "quick_reply_text"
         const val NOTIFICATION_ID_CALL = 999
+        private const val CONTROL_POINT_WRITE_ATTEMPTS = 5
+        private const val CONTROL_POINT_RETRY_DELAY_MS = 200L
         private const val MAX_ACTIVE_NOTIFICATIONS = 20 // Android limit is 25; keep headroom
 
         // ReconnectMode.ADVERTISE: some watches restart Bluetooth without a STATE_CHANGED
@@ -90,9 +96,11 @@ class AncsService : Service() {
     private var advertiseJob: Job? = null
     private lateinit var notificationManager: NotificationManager
     private lateinit var vibrator: Vibrator
+    private lateinit var amsMediaSession: AmsMediaSession
 
     private val dataSourceAssembler = DataSourceAssembler()
     private val appNameCache = mutableMapOf<String, String>()
+    private val redeliveryFilter = RedeliveryFilter()
 
     // Track active notification IDs in posting order (oldest first) for auto-cleanup
     private val activeNotificationIds = ArrayDeque<Int>()
@@ -103,6 +111,8 @@ class AncsService : Service() {
     // in the first 60 seconds after subscribing (they're backlog, not truly new)
     private var subscriptionTime = 0L
     private var activeCallUid: Long = -1
+    // ANCS uid of the "call in progress" notification, shown as an ongoing activity
+    private var ongoingCallUid: Long = -1
     private val reconnectionGracePeriodMs = 60_000L
 
     // Serial queue for Control Point requests
@@ -179,6 +189,15 @@ class AncsService : Service() {
                     Log.i(TAG, "Link lost during a call; dismissing the call screen")
                     endActiveCall()
                 }
+                // Its REMOVED will never come either, and the notification is not
+                // dismissable by hand.
+                if (state !is ConnectionState.Connected && state !is ConnectionState.Connecting &&
+                    ongoingCallUid != -1L
+                ) {
+                    Log.i(TAG, "Link lost during a call in progress; removing its ongoing activity")
+                    notificationManager.cancel(notificationIdForUid(ongoingCallUid))
+                    clearOngoingCall()
+                }
                 notificationManager.notify(SERVICE_NOTIFICATION_ID, buildServiceNotification(text))
 
                 // ReconnectMode.ADVERTISE: advertise while the link is down so the iPhone can
@@ -190,6 +209,12 @@ class AncsService : Service() {
                     else -> Unit
                 }
             }
+        }
+
+        // Mirror the iPhone's playback (AMS) as a local media session
+        amsMediaSession = AmsMediaSession(this) { command -> connectionManager.ams.sendCommand(command) }
+        scope.launch {
+            connectionManager.ams.state.collect { state -> amsMediaSession.update(state) }
         }
 
         // Start the attribute request processor
@@ -261,6 +286,7 @@ class AncsService : Service() {
         try {
             unregisterReceiver(bluetoothStateReceiver)
         } catch (_: IllegalArgumentException) { }
+        amsMediaSession.release()
         connectionManager.destroy()
         advertiser.close()
         attributeRequestQueue.close()
@@ -385,6 +411,9 @@ class AncsService : Service() {
                     vibrator.cancel()
                     // Cancel the CallStyle notification — no longer ringing
                     notificationManager.cancel(NOTIFICATION_ID_CALL)
+                    // Stop ringing in Telecom too: while its call rings it holds a
+                    // FULL_WAKE_LOCK, keeping the screen on for the whole call
+                    AncsConnectionService.endActiveCall()
                     // Tell the activity to transition to "active call" UI
                     sendBroadcast(Intent(IncomingCallActivity.ACTION_CALL_ANSWERED).apply {
                         setPackage(packageName)
@@ -433,6 +462,10 @@ class AncsService : Service() {
                 val removedId = notificationIdForUid(event.notificationUid)
                 notificationManager.cancel(removedId)
                 activeNotificationIds.remove(removedId)
+                if (event.notificationUid == ongoingCallUid) {
+                    Log.i(TAG, "Call in progress ended uid=${event.notificationUid}")
+                    clearOngoingCall()
+                }
 
                 // If this was the call on screen, dismiss everything (not for another
                 // call ending while a second one rings: call waiting).
@@ -466,6 +499,7 @@ class AncsService : Service() {
                     Log.i(TAG, "Companion: call answered on iPhone, transitioning overlay")
                     vibrator.cancel()
                     notificationManager.cancel(NOTIFICATION_ID_CALL)
+                    AncsConnectionService.endActiveCall()
                     sendBroadcast(Intent(IncomingCallActivity.ACTION_CALL_ANSWERED).apply {
                         setPackage(packageName)
                     })
@@ -523,7 +557,7 @@ class AncsService : Service() {
             hasNegativeAction = event.hasNegativeAction
         )
 
-        val success = connectionManager.writeControlPoint(cpData)
+        val success = writeControlPointWithRetry(cpData)
         if (!success) {
             Log.e(TAG, "Failed to write Control Point for uid=${event.notificationUid}")
             dataSourceAssembler.reset()
@@ -570,6 +604,13 @@ class AncsService : Service() {
         // Skip pre-existing notifications — they're already on the phone.
         if (isPreExisting) {
             Log.d(TAG, "Skipping pre-existing notification uid=${notification.uid}")
+            return
+        }
+
+        // iOS re-adds some notifications under a new uid without the PreExisting flag
+        // (the Phone app's missed call, after every call). Announce each one once.
+        if (redeliveryFilter.isRedelivery(notification)) {
+            Log.d(TAG, "Skipping redelivered notification uid=${notification.uid}")
             return
         }
 
@@ -643,10 +684,7 @@ class AncsService : Service() {
         if (notification.positiveActionLabel != null) {
             val positiveIntent = PendingIntent.getBroadcast(
                 this, notifId,
-                Intent(NotificationActionReceiver.ACTION_POSITIVE).apply {
-                    setPackage(packageName)
-                    putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_UID, notification.uid)
-                },
+                NotificationActionReceiver.intent(this, NotificationActionReceiver.ACTION_POSITIVE, notification.uid),
                 PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(R.drawable.ic_check, notification.positiveActionLabel, positiveIntent)
@@ -655,10 +693,7 @@ class AncsService : Service() {
         if (notification.negativeActionLabel != null) {
             val negativeIntent = PendingIntent.getBroadcast(
                 this, notifId + 500_000,
-                Intent(NotificationActionReceiver.ACTION_NEGATIVE).apply {
-                    setPackage(packageName)
-                    putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_UID, notification.uid)
-                },
+                NotificationActionReceiver.intent(this, NotificationActionReceiver.ACTION_NEGATIVE, notification.uid),
                 PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(R.drawable.ic_close, notification.negativeActionLabel, negativeIntent)
@@ -670,6 +705,10 @@ class AncsService : Service() {
 
         // Auto-cleanup: evict oldest notifications if approaching the system cap
         evictOldestIfNeeded()
+
+        if (notification.categoryId == AncsConstants.CATEGORY_ACTIVE_CALL) {
+            showAsOngoingCall(notification, senderName, notifId, builder)
+        }
 
         notificationManager.notify(notifId, builder.build())
         // An update (MODIFIED) re-posts the same ID: keep one entry per notification.
@@ -745,10 +784,7 @@ class AncsService : Service() {
         )
         val declinePendingIntent = PendingIntent.getBroadcast(
             this, 2,
-            Intent(NotificationActionReceiver.ACTION_NEGATIVE).apply {
-                setPackage(packageName)
-                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_UID, notification.uid)
-            },
+            NotificationActionReceiver.intent(this, NotificationActionReceiver.ACTION_NEGATIVE, notification.uid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val caller = androidx.core.app.Person.Builder()
@@ -774,9 +810,29 @@ class AncsService : Service() {
     }
 
 
+    /**
+     * Control Point writes are not queued, and only one GATT operation may be outstanding:
+     * a write issued while another is in flight is rejected on the spot. Without a retry
+     * the request is lost — e.g. the attributes of the notification that arrives right
+     * after a call is answered from the watch, whose action write is still in flight.
+     */
+    private suspend fun writeControlPointWithRetry(data: ByteArray): Boolean {
+        repeat(CONTROL_POINT_WRITE_ATTEMPTS) { attempt ->
+            if (connectionManager.writeControlPoint(data)) return true
+            if (attempt < CONTROL_POINT_WRITE_ATTEMPTS - 1) {
+                kotlinx.coroutines.delay(CONTROL_POINT_RETRY_DELAY_MS)
+            }
+        }
+        return false
+    }
+
     private fun performNotificationAction(uid: Long, actionId: Int) {
         val data = ControlPointWriter.buildPerformNotificationAction(uid, actionId)
-        connectionManager.writeControlPoint(data)
+        scope.launch {
+            if (!writeControlPointWithRetry(data)) {
+                Log.e(TAG, "Failed to send action $actionId for uid=$uid")
+            }
+        }
         // Cancel vibration (in case this is a call answer/decline)
         vibrator.cancel()
         // Cancel the Android notification and remove from tracking
@@ -824,6 +880,55 @@ class AncsService : Service() {
         } catch (_: Exception) {
             System.currentTimeMillis()
         }
+    }
+
+    /**
+     * A call in progress on the iPhone: pin its notification and publish it as an ongoing
+     * activity, so the watch face shows a chip that opens a screen with a hang-up button.
+     * Swiping the notification away would otherwise lose the only way to end the call
+     * from the watch.
+     */
+    private fun showAsOngoingCall(
+        notification: AncsNotification,
+        callerName: String,
+        notifId: Int,
+        builder: NotificationCompat.Builder
+    ) {
+        val touchIntent = PendingIntent.getActivity(
+            this, notifId,
+            Intent(this, ActiveCallActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(ActiveCallActivity.EXTRA_CALLER_NAME, callerName)
+                putExtra(ActiveCallActivity.EXTRA_NOTIFICATION_UID, notification.uid)
+                putExtra(ActiveCallActivity.EXTRA_END_LABEL, notification.negativeActionLabel)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        builder
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setContentIntent(touchIntent)
+            // The user just answered on the iPhone; no need to buzz the watch about it
+            .setSilent(true)
+
+        OngoingActivity.Builder(applicationContext, notifId, builder)
+            .setStaticIcon(R.drawable.ic_phone)
+            .setTouchIntent(touchIntent)
+            .setStatus(Status.Builder().addTemplate(callerName).build())
+            .build()
+            .apply(applicationContext)
+
+        ongoingCallUid = notification.uid
+        Log.i(TAG, "Showing call in progress as ongoing activity uid=${notification.uid}")
+    }
+
+    private fun clearOngoingCall() {
+        ongoingCallUid = -1
+        sendBroadcast(Intent(ActiveCallActivity.ACTION_ACTIVE_CALL_ENDED).apply {
+            setPackage(packageName)
+        })
     }
 
     private fun androidCategory(categoryId: Int): String = when (categoryId) {

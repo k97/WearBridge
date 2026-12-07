@@ -1,6 +1,8 @@
 package com.wearos.ancsbridge.ancs
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
 import android.telecom.Connection
 import android.telecom.DisconnectCause
 import android.telecom.TelecomManager
@@ -22,11 +24,29 @@ class AncsCallConnection(
 
     companion object {
         private const val TAG = "AncsCallConnection"
+
+        // A ringing Telecom call holds a FULL_WAKE_LOCK (screen forced on), so it must
+        // never outlive the real call. iPhone calls go to voicemail well before this;
+        // it is only a safety net for a REMOVED event that never arrives.
+        private const val MAX_RING_MS = 90_000L
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val ringTimeout = Runnable {
+        if (state == STATE_RINGING) {
+            Log.w(TAG, "Ring timeout, ending stale call uid=$notificationUid")
+            endCall()
+        }
     }
 
     init {
         connectionProperties = PROPERTY_SELF_MANAGED
         connectionCapabilities = CAPABILITY_SUPPORT_HOLD or CAPABILITY_HOLD
+        handler.postDelayed(ringTimeout, MAX_RING_MS)
+    }
+
+    override fun onStateChanged(state: Int) {
+        if (state != STATE_RINGING) handler.removeCallbacks(ringTimeout)
     }
 
     override fun onAnswer() {
@@ -61,6 +81,8 @@ class AncsCallConnection(
      * End the call externally (e.g., when ANCS sends REMOVE event).
      */
     fun endCall() {
+        handler.removeCallbacks(ringTimeout)
+        if (state == STATE_DISCONNECTED) return
         setDisconnected(DisconnectCause(DisconnectCause.REMOTE))
         destroy()
     }

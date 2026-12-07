@@ -49,6 +49,8 @@ android {
 dependencies {
     // Wear OS
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    // Ongoing activity chip on the watch face for a call in progress
+    implementation("androidx.wear:wear-ongoing:1.0.0")
 
     // Compose for Wear OS
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
@@ -74,6 +76,9 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    // Media3 session — exposes the iPhone's playback (AMS) to the watch's media controls
+    implementation("androidx.media3:media3-session:1.5.1")
 
     // Core
     implementation("androidx.core:core-ktx:1.15.0")

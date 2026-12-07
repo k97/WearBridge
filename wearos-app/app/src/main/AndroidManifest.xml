@@ -51,6 +51,13 @@
             android:excludeFromRecents="true"
             android:launchMode="singleInstance" />
 
+        <activity
+            android:name=".ui.ActiveCallActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance" />
+
         <service
             android:name=".ancs.AncsService"
             android:foregroundServiceType="connectedDevice"
