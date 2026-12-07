@@ -81,6 +81,12 @@ class BleConnectionManager(private val context: Context) {
     private var autoReconnect = true
     /** The user chose Disconnect: Bluetooth coming back on must not reconnect. */
     private var userDisconnected = false
+    val isUserDisconnected: Boolean get() = userDisconnected
+
+    /** Reconnect was asked for again (app opened, Reconnect tapped) without a connect() call. */
+    fun allowReconnect() {
+        userDisconnected = false
+    }
 
     // CCCD write queue — must serialize descriptor writes
     private val descriptorWriteQueue = LinkedList<Pair<BluetoothGattCharacteristic, BluetoothGattDescriptor>>()
@@ -97,6 +103,16 @@ class BleConnectionManager(private val context: Context) {
     val bondStateReceiver = BondStateReceiver(
         onBonded = { device ->
             if (!isTarget(device)) return@BondStateReceiver
+            // When the iPhone starts the pairing (no-app pairing), ANCS is visible and gets
+            // subscribed before the bond completes, and iOS drops those subscriptions: no
+            // notifications arrive until the next connection. Forget them so the rediscovery
+            // below subscribes again on the bonded link.
+            if (notificationSourceChar != null || dataSourceChar != null) {
+                Log.i(TAG, "ANCS was subscribed before the bond completed: subscribing again")
+                notificationSourceChar = null
+                controlPointChar = null
+                dataSourceChar = null
+            }
             Log.i(TAG, "Bond completed, re-discovering services")
             // Small delay after bonding before service discovery
             scope.launch {
@@ -358,7 +374,7 @@ class BleConnectionManager(private val context: Context) {
      * Bluetooth off sees no bonded devices, so it never set one.
      */
     fun onBluetoothOn() {
-        if (userDisconnected) return
+        if (userDisconnected || reconnectsByAdvertising) return
         val device = targetDevice ?: getBondedIPhone() ?: return
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS
         reconnect(device)
@@ -587,7 +603,12 @@ class BleConnectionManager(private val context: Context) {
         }
     }
 
+    /** In [ReconnectMode.ADVERTISE] the iPhone reconnects to us; AncsService advertises for it. */
+    private val reconnectsByAdvertising: Boolean
+        get() = ReconnectMode.get(context) == ReconnectMode.ADVERTISE
+
     private fun scheduleReconnect() {
+        if (reconnectsByAdvertising) return
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             Log.i(TAG, "Scheduling reconnect in ${reconnectDelay}ms")
