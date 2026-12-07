@@ -63,6 +63,9 @@ dependencies {
 
     // Activity + Lifecycle
     implementation("androidx.activity:activity-compose:1.9.3")
+    // play-services-basement drags in fragment 1.1.0; registerForActivityResult needs >= 1.3.0
+    // (lintVitalRelease fails the release build otherwise)
+    implementation("androidx.fragment:fragment:1.8.5")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
