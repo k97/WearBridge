@@ -37,6 +37,11 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug
 
+      # Catches what the debug build cannot: lintVitalRelease and R8 minification.
+      # Kept as a step (not a new job) so the required check name does not change.
+      - name: Build release APK (minified, unsigned)
+        run: ./gradlew assembleRelease
+
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
