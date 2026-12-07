@@ -23,7 +23,9 @@ class GattCallback(
     private val onCharacteristicWritten: (BluetoothGattCharacteristic, Int) -> Unit,
     private val onMtuChanged: (Int, Int) -> Unit,
     private val onCharacteristicReadCallback: ((BluetoothGattCharacteristic, ByteArray) -> Unit)? = null,
-    private val onCallStateChanged: ((ByteArray) -> Unit)? = null
+    private val onCallStateChanged: ((ByteArray) -> Unit)? = null,
+    /** Characteristics that aren't ANCS/companion (uppercase UUID, value). Returns true if handled. */
+    private val onOtherCharacteristicChanged: ((String, ByteArray) -> Boolean)? = null
 ) : BluetoothGattCallback() {
 
     companion object {
@@ -86,7 +88,9 @@ class GattCallback(
                 onCallStateChanged?.invoke(data)
             }
             else -> {
-                Log.d(TAG, "Unknown characteristic changed: $uuid")
+                if (onOtherCharacteristicChanged?.invoke(uuid, data) != true) {
+                    Log.d(TAG, "Unknown characteristic changed: $uuid")
+                }
             }
         }
     }

@@ -10,6 +10,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.wearos.ancsbridge.ams.AmsClient
+import com.wearos.ancsbridge.ams.AmsConstants
 import com.wearos.ancsbridge.model.ConnectionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +72,9 @@ class BleConnectionManager(private val context: Context) {
     val callStateEvents: SharedFlow<ByteArray> = _callStateEvents.asSharedFlow()
 
     private var gatt: BluetoothGatt? = null
+
+    /** Apple Media Service client (music control), sharing this GATT connection. */
+    val ams = AmsClient(scope) { gatt }
     private var targetDevice: BluetoothDevice? = null
     private var reconnectJob: Job? = null
     private var reconnectDelay = INITIAL_RECONNECT_DELAY_MS
@@ -239,8 +244,14 @@ class BleConnectionManager(private val context: Context) {
                     scope.launch {
                         delay(500) // Small delay to avoid GATT queue congestion
                         subscribeToCallState()
+                        // Then set up music control (AMS), once the reads above have settled
+                        delay(1000)
+                        this@BleConnectionManager.gatt?.let { g ->
+                            ams.attach(g).forEach { subscribeToCharacteristic(it) }
+                        }
                     }
                 }
+                AmsConstants.ENTITY_UPDATE_UUID -> ams.onEntityUpdateSubscribed()
             }
 
             // Process next queued descriptor write
@@ -250,6 +261,7 @@ class BleConnectionManager(private val context: Context) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.e(TAG, "Characteristic write failed: $status for ${characteristic.uuid}")
             }
+            ams.onCharacteristicWritten(characteristic.uuid, status)
         },
         onMtuChanged = { mtu, status ->
             Log.i(TAG, "MTU negotiated: $mtu (status=$status)")
@@ -261,6 +273,9 @@ class BleConnectionManager(private val context: Context) {
         },
         onCallStateChanged = { data ->
             _callStateEvents.tryEmit(data)
+        },
+        onOtherCharacteristicChanged = { uuid, data ->
+            ams.onCharacteristicChanged(uuid, data)
         }
     )
 
@@ -554,9 +569,22 @@ class BleConnectionManager(private val context: Context) {
 
     private fun processDescriptorWriteQueue() {
         if (descriptorWriteQueue.isEmpty()) return
-        val (_, descriptor) = descriptorWriteQueue.poll() ?: return
+        val gatt = this.gatt ?: return
+        val entry = descriptorWriteQueue.poll() ?: return
         isWritingDescriptor = true
-        gatt?.writeDescriptor(descriptor)
+        if (!gatt.writeDescriptor(entry.second)) {
+            // The stack is busy with another GATT operation (a read, an ANCS request), so
+            // no callback will come and the queue would stall. Try again shortly.
+            Log.w(TAG, "writeDescriptor rejected for ${entry.first.uuid}, retrying")
+            scope.launch {
+                delay(300)
+                if (this@BleConnectionManager.gatt === gatt) {
+                    descriptorWriteQueue.addFirst(entry)
+                    isWritingDescriptor = false
+                    processDescriptorWriteQueue()
+                }
+            }
+        }
     }
 
     private fun scheduleReconnect() {
@@ -575,6 +603,7 @@ class BleConnectionManager(private val context: Context) {
         dataSourceChar = null
         descriptorWriteQueue.clear()
         isWritingDescriptor = false
+        ams.reset()
     }
 
     fun destroy() {

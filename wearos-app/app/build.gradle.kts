@@ -77,6 +77,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
+    // Media3 session — exposes the iPhone's playback (AMS) to the watch's media controls
+    implementation("androidx.media3:media3-session:1.5.1")
+
     // Core
     implementation("androidx.core:core-ktx:1.15.0")
 
