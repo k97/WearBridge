@@ -20,27 +20,33 @@ import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 import com.wearos.ancsbridge.AncsApplication
 import com.wearos.ancsbridge.R
+import com.wearos.ancsbridge.ble.AncsAdvertiser
 import com.wearos.ancsbridge.ble.AncsConstants
 import com.wearos.ancsbridge.ble.BleConnectionManager
 import com.wearos.ancsbridge.ble.BleScanner
 import com.wearos.ancsbridge.ble.BondStateReceiver
+import com.wearos.ancsbridge.ble.ReconnectMode
 import com.wearos.ancsbridge.model.AncsEvent
 import com.wearos.ancsbridge.model.AncsNotification
 import com.wearos.ancsbridge.model.ConnectionState
 import com.wearos.ancsbridge.ui.ActiveCallActivity
 import com.wearos.ancsbridge.ui.IncomingCallActivity
 import com.wearos.ancsbridge.ui.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Foreground service that manages the BLE connection to iPhone and ANCS notification pipeline.
@@ -72,6 +78,12 @@ class AncsService : Service() {
         private const val CONTROL_POINT_RETRY_DELAY_MS = 200L
         private const val MAX_ACTIVE_NOTIFICATIONS = 20 // Android limit is 25; keep headroom
 
+        // ReconnectMode.ADVERTISE: some watches restart Bluetooth without a STATE_CHANGED
+        // broadcast (OnePlus Watch 2's co-processor handover), silently dropping the
+        // advertising set, so restart it on this cadence while waiting for the iPhone
+        private const val ADVERTISE_REFRESH_MS = 60_000L
+        private const val ADVERTISE_RETRY_MS = 15_000L
+
         /** Shared connection state observable by the ViewModel */
         private val _sharedConnectionState = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
         val sharedConnectionState: StateFlow<ConnectionState> = _sharedConnectionState.asStateFlow()
@@ -80,6 +92,8 @@ class AncsService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var connectionManager: BleConnectionManager
     private lateinit var scanner: BleScanner
+    private lateinit var advertiser: AncsAdvertiser
+    private var advertiseJob: Job? = null
     private lateinit var notificationManager: NotificationManager
     private lateinit var vibrator: Vibrator
     private lateinit var amsMediaSession: AmsMediaSession
@@ -114,6 +128,7 @@ class AncsService : Service() {
         super.onCreate()
         connectionManager = BleConnectionManager(this)
         scanner = BleScanner(this)
+        advertiser = AncsAdvertiser(this)
         notificationManager = getSystemService(NotificationManager::class.java)
         vibrator = getSystemService(Vibrator::class.java)
 
@@ -184,6 +199,15 @@ class AncsService : Service() {
                     clearOngoingCall()
                 }
                 notificationManager.notify(SERVICE_NOTIFICATION_ID, buildServiceNotification(text))
+
+                // ReconnectMode.ADVERTISE: advertise while the link is down so the iPhone can
+                // come back. Not on Idle: it's also the initial value, which can arrive after
+                // onStartCommand started advertising; user Disconnect stops it explicitly.
+                when (state) {
+                    is ConnectionState.Connected -> stopAdvertising()
+                    is ConnectionState.Disconnected, is ConnectionState.Error -> startAdvertisingForBondedIPhone()
+                    else -> Unit
+                }
             }
         }
 
@@ -214,6 +238,7 @@ class AncsService : Service() {
                 }
             }
             ACTION_DISCONNECT -> {
+                stopAdvertising()
                 connectionManager.disconnect()
             }
             ACTION_RECONNECT -> {
@@ -242,6 +267,7 @@ class AncsService : Service() {
                 notificationManager.cancel(NOTIFICATION_ID_CALL)
             }
             ACTION_STOP -> {
+                stopAdvertising()
                 connectionManager.disconnect()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -262,6 +288,7 @@ class AncsService : Service() {
         } catch (_: IllegalArgumentException) { }
         amsMediaSession.release()
         connectionManager.destroy()
+        advertiser.close()
         attributeRequestQueue.close()
         scope.cancel()
     }
@@ -276,14 +303,56 @@ class AncsService : Service() {
             when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                 BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
                     Log.w(TAG, "Bluetooth going off: resetting connection")
+                    stopAdvertising()
+                    advertiser.close()
                     connectionManager.onBluetoothOff()
                 }
                 BluetoothAdapter.STATE_ON -> {
                     Log.i(TAG, "Bluetooth on: reconnecting")
+                    // ADVERTISE mode: restart on the live stack (no-op in AUTO_CONNECT)
+                    stopAdvertising()
+                    startAdvertisingForBondedIPhone()
                     connectionManager.onBluetoothOn()
                 }
             }
         }
+    }
+
+    /**
+     * [ReconnectMode.ADVERTISE] only: advertise as an ANCS accessory until a bonded iPhone links
+     * in, then attach the GATT client to that link. No-op in the default AUTO_CONNECT mode.
+     */
+    private fun startAdvertisingForBondedIPhone() {
+        if (ReconnectMode.get(this) != ReconnectMode.ADVERTISE) return
+        if (connectionManager.isUserDisconnected) return
+        if (advertiseJob?.isActive == true) return
+        advertiseJob = scope.launch {
+            while (isActive) {
+                try {
+                    withTimeoutOrNull(ADVERTISE_REFRESH_MS) {
+                        advertiser.advertise(background = true).collect { device ->
+                            // Unbonded devices only get in through the pairing screen
+                            if (device.bondState == BluetoothDevice.BOND_BONDED) {
+                                Log.i(TAG, "Bonded iPhone reconnected: ${device.address}")
+                                connectionManager.connect(device, autoReconnect = false)
+                            } else {
+                                Log.i(TAG, "Ignoring incoming link from unbonded ${device.address}")
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Advertising unavailable: ${e.message}")
+                    delay(ADVERTISE_RETRY_MS)
+                }
+            }
+        }
+    }
+
+    private fun stopAdvertising() {
+        advertiseJob?.cancel()
+        advertiseJob = null
     }
 
     /** Dismisses the call screen, Telecom call and call notification. */
@@ -299,7 +368,11 @@ class AncsService : Service() {
 
     private fun tryReconnectBonded() {
         val device = connectionManager.getBondedIPhone()
-        if (device != null) {
+        if (device != null && ReconnectMode.get(this) == ReconnectMode.ADVERTISE) {
+            Log.i(TAG, "Found bonded device: ${device.name ?: device.address}, advertising for it")
+            connectionManager.allowReconnect()
+            startAdvertisingForBondedIPhone()
+        } else if (device != null) {
             Log.i(TAG, "Found bonded device: ${device.name ?: device.address}")
             connectionManager.reconnect(device)
         } else {

@@ -23,6 +23,8 @@
 ## Reconnection
 
 - `autoConnect=true` in `connectGatt()` for bonded devices (chipset whitelist, battery efficient)
+- **`ReconnectMode`** (SharedPreferences `wearbridge`/`reconnect_mode`) is set by the pairing path: companion-app pairing → `AUTO_CONNECT` (default, everything below); **Pair Without App** → `ADVERTISE`
+- `ADVERTISE` mode: `AncsAdvertiser` advertises ANCS service solicitation (name in the scan response) while Disconnected/Error, restarted every 60 s; a bonded iPhone linking into its GATT server gets `connect(autoReconnect = false)`. `scheduleReconnect()` and `onBluetoothOn()` do nothing in this mode. User Disconnect stops advertising (`isUserDisconnected`) until the app reopens or Reconnect is tapped
 - Exponential backoff: 3s → 6s → 12s → 30s cap
 - `START_STICKY` service + `BootReceiver` for persistence
 - `getBondedIPhone()` matches device names containing "iPhone", "AncsBrid", "AncsBridge", "WearBrid", "WearBridge"
@@ -35,7 +37,7 @@
 
 - Pre-existing notifications (`EVENT_FLAG_PRE_EXISTING`) are skipped at NS event level — no GATT writes, no haptics
 - 60-second reconnection grace period skips all non-call NS events to avoid vibration storms
-- **Never use `setNotificationSilent()`** — it kills heads-up overlays on Wear OS
+- **Never use `setNotificationSilent()`** — it kills heads-up overlays on Wear OS (sole exception: the call-in-progress ongoing notification)
 
 ## Notification Channels
 
