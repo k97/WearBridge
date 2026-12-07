@@ -59,6 +59,12 @@ object AncsConstants {
     const val CATEGORY_BUSINESS_FINANCE = 9
     const val CATEGORY_LOCATION = 10
     const val CATEGORY_ENTERTAINMENT = 11
+    /**
+     * A call in progress. Not in the public ANCS specification (which stops at 11);
+     * observed on iOS 27, where answering a call removes the incoming-call notification
+     * and adds one with this category, carrying only a negative action ("End Call").
+     */
+    const val CATEGORY_ACTIVE_CALL = 12
 
     // Command IDs (Control Point)
     const val COMMAND_GET_NOTIFICATION_ATTRIBUTES = 0

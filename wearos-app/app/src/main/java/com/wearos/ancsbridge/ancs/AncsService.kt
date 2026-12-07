@@ -15,6 +15,8 @@ import android.os.IBinder
 import android.os.Vibrator
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import com.wearos.ancsbridge.AncsApplication
 import com.wearos.ancsbridge.R
 import com.wearos.ancsbridge.ble.AncsConstants
@@ -24,6 +26,7 @@ import com.wearos.ancsbridge.ble.BondStateReceiver
 import com.wearos.ancsbridge.model.AncsEvent
 import com.wearos.ancsbridge.model.AncsNotification
 import com.wearos.ancsbridge.model.ConnectionState
+import com.wearos.ancsbridge.ui.ActiveCallActivity
 import com.wearos.ancsbridge.ui.IncomingCallActivity
 import com.wearos.ancsbridge.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -90,6 +93,8 @@ class AncsService : Service() {
     // in the first 60 seconds after subscribing (they're backlog, not truly new)
     private var subscriptionTime = 0L
     private var activeCallUid: Long = -1
+    // ANCS uid of the "call in progress" notification, shown as an ongoing activity
+    private var ongoingCallUid: Long = -1
     private val reconnectionGracePeriodMs = 60_000L
 
     // Serial queue for Control Point requests
@@ -164,6 +169,15 @@ class AncsService : Service() {
                 ) {
                     Log.i(TAG, "Link lost during a call; dismissing the call screen")
                     endActiveCall()
+                }
+                // Its REMOVED will never come either, and the notification is not
+                // dismissable by hand.
+                if (state !is ConnectionState.Connected && state !is ConnectionState.Connecting &&
+                    ongoingCallUid != -1L
+                ) {
+                    Log.i(TAG, "Link lost during a call in progress; removing its ongoing activity")
+                    notificationManager.cancel(notificationIdForUid(ongoingCallUid))
+                    clearOngoingCall()
                 }
                 notificationManager.notify(SERVICE_NOTIFICATION_ID, buildServiceNotification(text))
             }
@@ -364,6 +378,10 @@ class AncsService : Service() {
                 val removedId = notificationIdForUid(event.notificationUid)
                 notificationManager.cancel(removedId)
                 activeNotificationIds.remove(removedId)
+                if (event.notificationUid == ongoingCallUid) {
+                    Log.i(TAG, "Call in progress ended uid=${event.notificationUid}")
+                    clearOngoingCall()
+                }
 
                 // If this was the call on screen, dismiss everything (not for another
                 // call ending while a second one rings: call waiting).
@@ -610,6 +628,10 @@ class AncsService : Service() {
         // Auto-cleanup: evict oldest notifications if approaching the system cap
         evictOldestIfNeeded()
 
+        if (notification.categoryId == AncsConstants.CATEGORY_ACTIVE_CALL) {
+            showAsOngoingCall(notification, senderName, notifId, builder)
+        }
+
         notificationManager.notify(notifId, builder.build())
         // An update (MODIFIED) re-posts the same ID: keep one entry per notification.
         activeNotificationIds.remove(notifId)
@@ -763,6 +785,55 @@ class AncsService : Service() {
         } catch (_: Exception) {
             System.currentTimeMillis()
         }
+    }
+
+    /**
+     * A call in progress on the iPhone: pin its notification and publish it as an ongoing
+     * activity, so the watch face shows a chip that opens a screen with a hang-up button.
+     * Swiping the notification away would otherwise lose the only way to end the call
+     * from the watch.
+     */
+    private fun showAsOngoingCall(
+        notification: AncsNotification,
+        callerName: String,
+        notifId: Int,
+        builder: NotificationCompat.Builder
+    ) {
+        val touchIntent = PendingIntent.getActivity(
+            this, notifId,
+            Intent(this, ActiveCallActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(ActiveCallActivity.EXTRA_CALLER_NAME, callerName)
+                putExtra(ActiveCallActivity.EXTRA_NOTIFICATION_UID, notification.uid)
+                putExtra(ActiveCallActivity.EXTRA_END_LABEL, notification.negativeActionLabel)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        builder
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setContentIntent(touchIntent)
+            // The user just answered on the iPhone; no need to buzz the watch about it
+            .setSilent(true)
+
+        OngoingActivity.Builder(applicationContext, notifId, builder)
+            .setStaticIcon(R.drawable.ic_phone)
+            .setTouchIntent(touchIntent)
+            .setStatus(Status.Builder().addTemplate(callerName).build())
+            .build()
+            .apply(applicationContext)
+
+        ongoingCallUid = notification.uid
+        Log.i(TAG, "Showing call in progress as ongoing activity uid=${notification.uid}")
+    }
+
+    private fun clearOngoingCall() {
+        ongoingCallUid = -1
+        sendBroadcast(Intent(ActiveCallActivity.ACTION_ACTIVE_CALL_ENDED).apply {
+            setPackage(packageName)
+        })
     }
 
     private fun androidCategory(categoryId: Int): String = when (categoryId) {
