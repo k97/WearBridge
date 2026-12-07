@@ -35,7 +35,7 @@
 
 - Pre-existing notifications (`EVENT_FLAG_PRE_EXISTING`) are skipped at NS event level — no GATT writes, no haptics
 - 60-second reconnection grace period skips all non-call NS events to avoid vibration storms
-- **Never use `setNotificationSilent()`** — it kills heads-up overlays on Wear OS
+- **Never use `setNotificationSilent()`** — it kills heads-up overlays on Wear OS (sole exception: the call-in-progress ongoing notification)
 
 ## Notification Channels
 

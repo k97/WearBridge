@@ -35,7 +35,7 @@ adb logcat --pid=$(adb shell pidof com.wearos.ancsbridge)
 
 ## Critical Rules
 
-- **Never use `setNotificationSilent()`** — kills heads-up overlays on Wear OS
+- **Never use `setNotificationSilent()`** — kills heads-up overlays on Wear OS (sole exception: the call-in-progress ongoing notification)
 - **Notification channels are versioned** (`_v7`) — bump version to change settings, Android caches permanently
 - **Subscribe Data Source BEFORE Notification Source** — Apple ANCS requirement
 - **Skip pre-existing notifications at NS event level** — prevents GATT writes which trigger system haptics
