@@ -52,7 +52,7 @@ dependencies {
     implementation("androidx.wear:wear-ongoing:1.0.0")
 
     // Compose for Wear OS
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.wear.compose:compose-material3:1.5.6")
     implementation("androidx.wear.compose:compose-foundation:1.5.6")
     implementation("androidx.wear.compose:compose-navigation:1.5.6")
